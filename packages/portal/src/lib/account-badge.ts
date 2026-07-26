@@ -1,4 +1,4 @@
-/** Portal account badges: Premium / Pro / Phantom / Staff (+ Add-on). No Admin Override. */
+/** Portal/admin account badges: Premium / Pro / Phantom / Staff (+ Add-on). No Admin Override. */
 
 export type BadgeKey =
 	| "trial"
@@ -24,7 +24,6 @@ const LABEL: Record<string, string> = {
 	contributor: "Contributor",
 };
 
-/** Display order: staff first, then membership tiers, then add-on, trial last */
 const ORDER = [
 	"staff",
 	"moderator",
@@ -37,14 +36,30 @@ const ORDER = [
 	"trial",
 ];
 
-const HIDDEN = new Set(["admin_override", "none", ""]);
+const HIDDEN = new Set([
+	"admin_override",
+	"admin-override",
+	"adminoverride",
+	"none",
+	"",
+]);
+
+/** Normalize badge tokens so "Admin Override" / admin_override / ADMIN-OVERRIDE all match. */
+export function normalizeBadgeKey(raw: string): string {
+	return String(raw || "")
+		.trim()
+		.toLowerCase()
+		.replace(/[\s-]+/g, "_");
+}
 
 export function badgeLabel(key: string): string {
-	return LABEL[key] || key;
+	const n = normalizeBadgeKey(key);
+	return LABEL[n] || LABEL[key] || key;
 }
 
 export function badgeClass(key: string): string {
-	switch (key) {
+	const n = normalizeBadgeKey(key);
+	switch (n) {
 		case "moderator":
 		case "troubleshooter":
 		case "contributor":
@@ -65,24 +80,54 @@ export function badgeClass(key: string): string {
 	}
 }
 
+export type AddonExpiry = { name?: string; expiresAt?: string | null };
+
+/** Format add-on expiry for badges, e.g. "26 Agu 2026" or "no expiry". */
+export function formatAddonExpiry(
+	expiresAt?: string | null,
+	locale: string = "id-ID",
+): string {
+	if (!expiresAt) return "no expiry";
+	const d = new Date(expiresAt);
+	if (Number.isNaN(d.getTime())) return "no expiry";
+	return d.toLocaleDateString(locale, {
+		day: "numeric",
+		month: "short",
+		year: "numeric",
+	});
+}
+
+/**
+ * Resolve display badges. Always hides Admin Override variants.
+ * Pass hasAddon / addons to force Add-on chip (expiry shown separately in UI).
+ */
 export function resolveDisplayBadges(
 	accountType?: string | null,
 	accountBadges?: string[] | null,
-	opts?: { hasAddon?: boolean },
+	opts?: { hasAddon?: boolean; addons?: AddonExpiry[] },
 ): string[] {
 	const raw = Array.isArray(accountBadges) ? [...accountBadges] : [];
-	if (accountType && !raw.includes(accountType)) raw.unshift(accountType);
-	if (opts?.hasAddon && !raw.includes("addon")) raw.push("addon");
+	if (accountType) {
+		const t = normalizeBadgeKey(accountType);
+		if (!HIDDEN.has(t) && !raw.some((b) => normalizeBadgeKey(b) === t)) {
+			raw.unshift(accountType);
+		}
+	}
+	const hasAddon =
+		opts?.hasAddon ||
+		(Array.isArray(opts?.addons) && opts!.addons!.length > 0);
+	if (hasAddon && !raw.some((b) => normalizeBadgeKey(b) === "addon")) {
+		raw.push("addon");
+	}
 
 	let uniq = [
 		...new Set(
 			raw
-				.map((b) => String(b).trim())
+				.map((b) => normalizeBadgeKey(b))
 				.filter((b) => b && !HIDDEN.has(b)),
 		),
 	];
 
-	// Collapse staff role variants into one Staff badge
 	const hasStaffRole = uniq.some((b) =>
 		["staff", "moderator", "troubleshooter", "contributor"].includes(b),
 	);
